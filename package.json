@@ -1,0 +1,23 @@
+{
+  "name": "okamed-academy",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c blue,cyan \"npm run dev -w server\" \"npm run dev -w client\"",
+    "dev:backend": "npm run dev -w server",
+    "dev:frontend": "npm run dev -w client",
+    "build": "npm run build -w client",
+    "start": "npm run start -w server",
+    "migrate": "npm run migrate -w server",
+    "seed:dev": "npm run seed:dev -w server",
+    "reset:dev": "npm run reset:dev -w server",
+    "create-admin": "npm run create-admin -w server --"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
