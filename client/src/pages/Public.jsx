@@ -5,13 +5,16 @@ import {
   BookOpen,
   Building2,
   CheckCircle2,
+  ClipboardCheck,
   FileBarChart,
   GraduationCap,
   HeartPulse,
   MonitorPlay,
+  Network,
   Radio,
   Settings,
   ShieldCheck,
+  Stethoscope,
   TrendingUp,
   Users,
 } from "lucide-react";
@@ -63,24 +66,10 @@ export function Home() {
                   <CheckCircle2 />
                   Conteúdo especializado
                 </span>
-              </div>
-            </div>
-            <div className="hero-panel">
-              <div className="hero-visual">
-                <div className="pulse">
-                  <ShieldCheck />
-                </div>
-                <div className="float-card fc1">
-                  <strong>Gestão integrada</strong>
-                  <span>aprendizagem, presença e certificados</span>
-                </div>
-                <div className="float-card fc2">
-                  <span>Desenvolvimento contínuo</span>
-                  <strong>Progresso rastreável</strong>
-                  <div className="mini-bar">
-                    <i />
-                  </div>
-                </div>
+                <span>
+                  <CheckCircle2 />
+                  Assistência e engenharia clínica
+                </span>
               </div>
             </div>
           </div>
@@ -165,6 +154,59 @@ export function Home() {
                 text="Encontros interativos com especialistas, presença registrada e materiais de apoio."
                 link="/ao-vivo"
               />
+            </div>
+          </div>
+        </section>
+        <section className="section care-section">
+          <div className="container">
+            <div className="section-title row">
+              <div>
+                <span className="eyebrow">Ambiente hospitalar</span>
+                <h2>Trilhas conectadas à prática clínica e operacional</h2>
+              </div>
+              <Link to="/empresas">Soluções para hospitais →</Link>
+            </div>
+            <div className="care-grid">
+              <article>
+                <span>
+                  <HeartPulse />
+                </span>
+                <h3>Assistência em saúde</h3>
+                <p>
+                  Capacitações voltadas à segurança do paciente, rotinas de
+                  cuidado, atualização técnica e padronização de boas práticas.
+                </p>
+              </article>
+              <article>
+                <span>
+                  <Stethoscope />
+                </span>
+                <h3>Engenharia clínica</h3>
+                <p>
+                  Formação para uso seguro, gestão, manutenção e rastreabilidade
+                  de tecnologias médico-hospitalares.
+                </p>
+              </article>
+              <article>
+                <span>
+                  <Network />
+                </span>
+                <h3>Empresas e hospitais</h3>
+                <p>
+                  Gestão do conhecimento com trilhas, colaboradores,
+                  certificados e relatórios em uma experiência simples.
+                </p>
+              </article>
+              <article>
+                <span>
+                  <ClipboardCheck />
+                </span>
+                <h3>Certificação profissional</h3>
+                <p>
+                  Critérios de conclusão, presença e avaliação organizados para
+                  apoiar auditorias e desenvolvimento contínuo.
+                </p>
+              </article>
             </div>
           </div>
         </section>
@@ -482,9 +524,9 @@ export function Login() {
               </label>
             )}
             <label>
-              E-mail
+              {signup || forgot ? "E-mail" : "Login"}
               <input
-                type="email"
+                type={signup || forgot ? "email" : "text"}
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
                 required
@@ -500,7 +542,7 @@ export function Login() {
                     setForm({ ...form, password: e.target.value })
                   }
                   required
-                  minLength={signup ? 10 : 6}
+                  minLength={signup ? 10 : 1}
                 />
               </label>
             )}

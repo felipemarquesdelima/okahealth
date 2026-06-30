@@ -4,11 +4,16 @@ import {
   BookOpen,
   Building2,
   CalendarDays,
+  Award,
+  CheckCircle2,
   Clock3,
   LayoutDashboard,
   LogOut,
   Menu,
+  Radio,
   ShieldCheck,
+  Stethoscope,
+  UserRound,
   Users,
   X,
   GraduationCap,
@@ -51,9 +56,18 @@ export function Header() {
           {open ? <X /> : <Menu />}
         </button>
         <nav className={open ? "open" : ""} onClick={close}>
-          <NavLink to="/cursos">Cursos</NavLink>
-          <NavLink to="/ao-vivo">Ao vivo</NavLink>
-          <NavLink to="/empresas">Para hospitais</NavLink>
+          <NavLink to="/cursos">
+            <BookOpen />
+            Cursos
+          </NavLink>
+          <NavLink to="/ao-vivo">
+            <Radio />
+            Ao vivo
+          </NavLink>
+          <NavLink to="/empresas">
+            <Building2 />
+            Para hospitais
+          </NavLink>
           {user ? (
             <>
               <NavLink className="btn small" to="/painel">
@@ -82,6 +96,10 @@ const roleNames = {
   company: "Empresa / Hospital",
   admin: "Administrador",
 };
+const hasPermission = (user, permission) =>
+  user?.permissions?.length
+    ? user.permissions.includes(permission)
+    : user?.role === "admin";
 export function AppShell({ children }) {
   const { user, logout } = useAuth();
   const nav = useNavigate();
@@ -137,7 +155,7 @@ export function AppShell({ children }) {
             <CalendarDays />
             Treinamentos ao vivo
           </NavLink>
-          {user?.role !== "student" && (
+          {(user?.role !== "student" || hasPermission(user, "reports.view")) && (
             <NavLink to="/relatorios">
               <FileBarChart />
               Relatórios
@@ -149,7 +167,7 @@ export function AppShell({ children }) {
               Colaboradores
             </NavLink>
           )}
-          {user?.role === "admin" && (
+          {hasPermission(user, "admin.access") && (
             <>
               <NavLink to="/gestao">
                 <Settings />
@@ -192,15 +210,38 @@ export function PageHead({ eyebrow, title, children, action }) {
     </div>
   );
 }
+const practiceAreaLabels = {
+  assistencia: "Assistência em saúde",
+  engenharia_clinica: "Engenharia clínica",
+  administrativo: "Administrativo hospitalar",
+  gestao: "Gestão em saúde",
+  outro: "Capacitação hospitalar",
+};
+const statusLabels = {
+  active: "Em andamento",
+  approved: "Publicado",
+  completed: "Concluído",
+  draft: "Rascunho",
+  inactive: "Inativo",
+  pending: "Em revisão",
+  published: "Publicado",
+};
 export function CourseCard({ course }) {
+  const area = practiceAreaLabels[course.practice_area] || course.category;
+  const progress =
+    course.progress === undefined || course.progress === null
+      ? null
+      : Math.max(0, Math.min(100, Number(course.progress) || 0));
+  const isFree = Number(course.price) <= 0;
+  const hasCertificate = course.certificate_enabled !== 0;
   return (
     <article className="course-card">
       <Link
         className={`course-cover c${(course.id % 4) + 1}`}
         to={`/cursos/${course.id}`}
       >
-        <span>{course.category}</span>
-        <BookOpen size={42} />
+        <span>{area}</span>
+        <Stethoscope size={42} />
       </Link>
       <div className="course-body">
         <div className="meta">
@@ -208,29 +249,56 @@ export function CourseCard({ course }) {
             <Clock3 />
             {course.duration}h
           </span>
-          <span>
-            <GraduationCap />
-            Certificado
-          </span>
+          {course.lesson_count !== undefined && (
+            <span>
+              <BookOpen />
+              {course.lesson_count} aulas
+            </span>
+          )}
+          {hasCertificate && (
+            <span>
+              <Award />
+              Certificado
+            </span>
+          )}
         </div>
         <h3>
           <Link to={`/cursos/${course.id}`}>{course.title}</Link>
         </h3>
         <p>{course.description}</p>
         <small className="audience">
-          <Users /> {course.audience}
+          <Users />
+          <span>
+            <b>Público</b>
+            {course.audience || "Profissionais de saúde"}
+          </span>
         </small>
+        {course.instructor && (
+          <small className="course-instructor">
+            <UserRound />
+            Instrutor: {course.instructor}
+          </small>
+        )}
+        {progress !== null && <Progress value={progress} />}
         <div className="course-foot">
           <div>
-            <small>A partir de</small>
-            <strong>{money(course.price)}</strong>
+            <small>{isFree ? "Acesso" : "Investimento"}</small>
+            <strong>{isFree ? "Gratuito" : money(course.price)}</strong>
           </div>
-          <Link
-            aria-label={`Ver detalhes de ${course.title}`}
-            to={`/cursos/${course.id}`}
-          >
-            Ver curso <ArrowRight />
-          </Link>
+          <div className="course-actions">
+            {course.status && (
+              <span className={`status ${course.status}`}>
+                <CheckCircle2 />
+                {statusLabels[course.status] || course.status}
+              </span>
+            )}
+            <Link
+              aria-label={`Ver detalhes de ${course.title}`}
+              to={`/cursos/${course.id}`}
+            >
+              Ver curso <ArrowRight />
+            </Link>
+          </div>
         </div>
       </div>
     </article>
@@ -272,7 +340,7 @@ export function Toast({ message, type = "success", onClose }) {
     </div>
   );
 }
-export function RequireAuth({ children, roles }) {
+export function RequireAuth({ children, roles, permissions }) {
   const { user } = useAuth();
   const nav = useNavigate();
   if (!user)
@@ -292,6 +360,20 @@ export function RequireAuth({ children, roles }) {
         <ShieldCheck />
         <h2>Acesso não permitido</h2>
         <p>Seu perfil não possui permissão para esta área.</p>
+        <button className="btn" onClick={() => nav("/painel")}>
+          Voltar ao painel
+        </button>
+      </div>
+    );
+  if (
+    permissions?.length &&
+    !permissions.some((permission) => hasPermission(user, permission))
+  )
+    return (
+      <div className="auth-required">
+        <ShieldCheck />
+        <h2>Acesso não permitido</h2>
+        <p>Seu usuário não possui permissão para esta área.</p>
         <button className="btn" onClick={() => nav("/painel")}>
           Voltar ao painel
         </button>

@@ -8,16 +8,24 @@
   ],
   "scripts": {
     "dev": "concurrently -n API,WEB -c blue,cyan \"npm run dev -w server\" \"npm run dev -w client\"",
+    "dev:public": "concurrently -k -n API,WEB,NGROK -c blue,cyan,magenta \"npm run dev:backend\" \"npm run dev:frontend:public\" \"npm run ngrok\"",
     "dev:backend": "npm run dev -w server",
     "dev:frontend": "npm run dev -w client",
+    "dev:frontend:public": "npm run dev -w client -- --host 0.0.0.0 --strictPort",
+    "ngrok": "node scripts/ngrok.mjs --label frontend",
+    "ngrok:backend": "node scripts/ngrok.mjs --addr-env PORT --fallback-addr 3001 --label backend",
     "build": "npm run build -w client",
     "start": "npm run start -w server",
+    "start:public": "npm run build && concurrently -k -n API,NGROK -c blue,magenta \"npm run start\" \"npm run ngrok:backend\"",
     "migrate": "npm run migrate -w server",
     "seed:dev": "npm run seed:dev -w server",
     "reset:dev": "npm run reset:dev -w server",
     "create-admin": "npm run create-admin -w server --"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "@ngrok/ngrok": "^1.7.0",
+    "concurrently": "^9.2.1",
+    "dotenv": "^16.6.1",
+    "ngrok": "^5.0.0-beta.2"
   }
 }

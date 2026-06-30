@@ -1,10 +1,23 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { api } from "./api";
 const AuthContext = createContext();
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() =>
     JSON.parse(localStorage.getItem("th_user") || "null"),
   );
+  useEffect(() => {
+    if (!localStorage.getItem("th_token")) return;
+    api("/auth/me")
+      .then((current) => {
+        localStorage.setItem("th_user", JSON.stringify(current));
+        setUser(current);
+      })
+      .catch(() => {
+        localStorage.removeItem("th_token");
+        localStorage.removeItem("th_user");
+        setUser(null);
+      });
+  }, []);
   const login = async (email, password) => {
     const d = await api("/auth/login", {
       method: "POST",

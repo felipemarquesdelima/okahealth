@@ -7,8 +7,12 @@ import { Certificates, MyCourses, Player, Quiz } from "./pages/Learning";
 import { LiveList, LiveRoom } from "./pages/Live";
 import { Dashboard, Reports, Team, UsersPage } from "./pages/Dashboard";
 import { AdminManage } from "./pages/AdminManage";
-function Protected({ children, roles }) {
-  return <RequireAuth roles={roles}>{children}</RequireAuth>;
+function Protected({ children, roles, permissions }) {
+  return (
+    <RequireAuth roles={roles} permissions={permissions}>
+      {children}
+    </RequireAuth>
+  );
 }
 function AppRoutes() {
   const { user } = useAuth();
@@ -67,7 +71,7 @@ function AppRoutes() {
       <Route
         path="/relatorios"
         element={
-          <Protected roles={["instructor", "company", "admin"]}>
+          <Protected permissions={["reports.view"]}>
             <Reports />
           </Protected>
         }
@@ -75,7 +79,7 @@ function AppRoutes() {
       <Route
         path="/gestao"
         element={
-          <Protected roles={["admin"]}>
+          <Protected permissions={["admin.access"]}>
             <AdminManage />
           </Protected>
         }
@@ -83,7 +87,7 @@ function AppRoutes() {
       <Route
         path="/usuarios"
         element={
-          <Protected roles={["admin"]}>
+          <Protected permissions={["users.view"]}>
             <UsersPage />
           </Protected>
         }

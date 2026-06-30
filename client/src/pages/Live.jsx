@@ -4,6 +4,7 @@ import {
   BookOpen,
   Calendar,
   ChevronLeft,
+  Clock,
   Download,
   Hand,
   Maximize,
@@ -41,6 +42,25 @@ export function LiveList() {
         setItems([]);
       });
   }, []);
+  const groups = items
+    ? [
+        [
+          "live",
+          "Ao vivo agora",
+          items.filter((item) => item.status === "live"),
+        ],
+        [
+          "scheduled",
+          "Agendados",
+          items.filter((item) => item.status === "scheduled"),
+        ],
+        [
+          "ended",
+          "Encerrados",
+          items.filter((item) => item.status === "ended"),
+        ],
+      ].filter(([, , list]) => list.length)
+    : [];
   return (
     <>
       <Header />
@@ -57,49 +77,69 @@ export function LiveList() {
           ) : !items ? (
             <Loader />
           ) : items.length ? (
-            <div className="live-list">
-              {items.map((l) => (
-                <article key={l.id}>
-                  <div className="live-date">
-                    <strong>{new Date(l.starts_at).getDate()}</strong>
-                    <span>
-                      {new Date(l.starts_at).toLocaleDateString("pt-BR", {
-                        month: "short",
-                      })}
-                    </span>
+            <div className="live-groups">
+              {groups.map(([status, title, list]) => (
+                <section className="live-section" key={status}>
+                  <div className="live-section-head">
+                    <span className={`status ${status}`}>{title}</span>
+                    <small>
+                      {list.length}{" "}
+                      {list.length === 1 ? "treinamento" : "treinamentos"}
+                    </small>
                   </div>
-                  <div className="live-info">
-                    <div>
-                      <span className={`status ${l.status}`}>
-                        {l.status === "live"
-                          ? "Ao vivo agora"
-                          : l.status === "ended"
-                            ? "Encerrado"
-                            : "Agendado"}
-                      </span>
-                      <span>{l.category}</span>
-                    </div>
-                    <h2>{l.title}</h2>
-                    <p>{l.description}</p>
-                    <div className="live-meta">
-                      <span>
-                        <Calendar />
-                        {dateTime(l.starts_at)}
-                      </span>
-                      <span>
-                        <Users />
-                        {l.instructor}
-                      </span>
-                    </div>
+                  <div className="live-list">
+                    {list.map((l) => (
+                      <article key={l.id}>
+                        <div className="live-date">
+                          <strong>{new Date(l.starts_at).getDate()}</strong>
+                          <span>
+                            {new Date(l.starts_at).toLocaleDateString(
+                              "pt-BR",
+                              {
+                                month: "short",
+                              },
+                            )}
+                          </span>
+                        </div>
+                        <div className="live-info">
+                          <div>
+                            <span className={`status ${l.status}`}>
+                              {l.status === "live"
+                                ? "Ao vivo agora"
+                                : l.status === "ended"
+                                  ? "Encerrado"
+                                  : "Agendado"}
+                            </span>
+                            <span>{l.category}</span>
+                          </div>
+                          <h2>{l.title}</h2>
+                          <p>{l.description}</p>
+                          <div className="live-meta">
+                            <span>
+                              <Calendar />
+                              {dateTime(l.starts_at)}
+                            </span>
+                            <span>
+                              <Clock />
+                              {l.duration} min
+                            </span>
+                            <span>
+                              <Users />
+                              {l.instructor}
+                            </span>
+                          </div>
+                        </div>
+                        <Link className="btn" to={`/sala/${l.id}`}>
+                          {l.status === "live"
+                            ? "Entrar na aula"
+                            : l.status === "ended"
+                              ? "Ver gravação"
+                              : "Ver detalhes"}
+                        </Link>
+                      </article>
+                    ))}
                   </div>
-                  <Link className="btn" to={`/sala/${l.id}`}>
-                    {l.status === "live"
-                      ? "Entrar na aula"
-                      : l.status === "ended"
-                        ? "Ver gravação"
-                        : "Ver detalhes"}
-                  </Link>
-                </article>
+                </section>
               ))}
             </div>
           ) : (
@@ -303,6 +343,7 @@ export function LiveRoom() {
                 className={tab === "questions" ? "active" : ""}
                 onClick={() => setTab("questions")}
               >
+                <Hand />
                 Perguntas
               </button>
               <button

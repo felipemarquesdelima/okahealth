@@ -21,7 +21,7 @@ Plataforma web da Okamed para cursos gravados, treinamentos ao vivo, avaliaçõe
 ## Instalação no Windows
 
 ```powershell
-cd C:\dev\okahealth
+cd caminho\do\okahealth
 npm install
 ```
 
@@ -37,12 +37,21 @@ Defina principalmente:
 NODE_ENV=development
 PORT=3001
 CLIENT_ORIGIN=http://localhost:5173
+FRONTEND_URL=http://localhost:5173
+APP_URL=http://localhost:5173
+ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://localhost:3001,http://127.0.0.1:3001
+VITE_PORT=5173
+BACKEND_URL=
+VITE_PROXY_TARGET=
 JWT_SECRET=use-uma-chave-longa-e-aleatoria
 DATABASE_PATH=./data/okamed-academy.db
 UPLOAD_DIR=./uploads
 MAX_UPLOAD_MB=20
 PAYMENT_PROVIDER=
 STORAGE_PROVIDER=local
+NGROK_AUTHTOKEN=
+NGROK_DOMAIN=
+NGROK_TARGET=http://127.0.0.1:5173
 ```
 
 ## Banco e migrations
@@ -96,6 +105,105 @@ npm run dev:backend
 npm run dev:frontend
 ```
 
+No Windows, também é possível iniciar o modo local com dois cliques em `iniciar-local.bat`.
+
+## Como rodar com ngrok
+
+O modo público usa apenas **um túnel ngrok**.
+
+No desenvolvimento, o ngrok aponta para o Vite em `http://localhost:5173`. O Vite encaminha `/api` e `/uploads` para o backend em `http://localhost:3001`, então o navegador acessa tudo pelo mesmo domínio público e evita problemas de CORS ou API apontando para `localhost`.
+
+Para usar:
+
+1. Instale as dependências:
+
+```powershell
+npm install
+```
+
+2. Crie o `.env`, se ainda não existir:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+O `.env` deve ficar na raiz do projeto, no mesmo diretório do `package.json` principal.
+
+3. Entre em https://dashboard.ngrok.com/get-started/your-authtoken, copie seu token e coloque no `.env`:
+
+```dotenv
+NGROK_AUTHTOKEN=cole_seu_token_aqui
+NGROK_DOMAIN=
+NGROK_TARGET=http://127.0.0.1:5173
+```
+
+Deixe `NGROK_DOMAIN` vazio para o ngrok atribuir o domínio automaticamente, sem domínio fixo no script. Se sua conta/plano suportar domínios aleatórios, o link será aleatório; em contas free atuais, o ngrok pode usar o dev domain automático da conta. Preencha `NGROK_DOMAIN` apenas se você tiver um domínio reservado no ngrok.
+
+Se preferir usar o ngrok CLI global, autentique uma vez no computador:
+
+```powershell
+ngrok config add-authtoken SEU_TOKEN
+```
+
+Nesse caso, `NGROK_AUTHTOKEN` pode ficar vazio no `.env`. O script vai mostrar apenas um aviso e continuar usando o CLI autenticado.
+
+4. Rode o modo público de desenvolvimento:
+
+```powershell
+npm run dev:public
+```
+
+O terminal vai iniciar:
+
+- API em `http://localhost:3001`;
+- frontend Vite em `http://localhost:5173`;
+- ngrok apontando para `NGROK_TARGET`.
+
+Quando o túnel abrir, copie a linha:
+
+```text
+Link público: https://...
+```
+
+A saída original do ngrok também aparece no terminal com a linha `Forwarding`.
+
+Também é possível dar dois cliques em:
+
+```text
+iniciar-publico-ngrok.bat
+```
+
+Esse arquivo verifica Node/npm, instala dependências se `node_modules` não existir, cria `.env` a partir do exemplo quando necessário e roda `npm run dev:public`.
+
+### Modo público buildado
+
+Para testar a versão compilada, use:
+
+```powershell
+npm run start:public
+```
+
+Esse comando compila o frontend, sobe o backend em `http://localhost:3001` e abre um único túnel ngrok para a porta `3001`. Nesse modo, o Express serve o `client/dist` e a API no mesmo host.
+
+### Portas ocupadas
+
+Se `5173` estiver ocupada, pare o outro processo ou altere no `.env`:
+
+```dotenv
+VITE_PORT=5174
+NGROK_TARGET=http://127.0.0.1:5174
+```
+
+Se `3001` estiver ocupada, pare o outro backend ou altere:
+
+```dotenv
+PORT=3002
+```
+
+O Vite lê o `PORT` da raiz para apontar o proxy do frontend para o backend correto. No modo buildado, `npm run start:public` usa `PORT` como alvo do ngrok.
+
+Se o ngrok informar que já existe uma sessão/túnel aberto, feche o outro terminal do ngrok ou encerre o processo antigo antes de rodar novamente.
+
 ## Seed opcional de desenvolvimento
 
 O seed nunca é executado automaticamente. Ele existe apenas para desenvolvimento e é bloqueado quando `NODE_ENV=production`.
@@ -132,7 +240,7 @@ Em produção:
 - nenhum seed é carregado automaticamente;
 - o banco inicia vazio após as migrations;
 - `JWT_SECRET` precisa ter no mínimo 32 caracteres;
-- CORS aceita somente `CLIENT_ORIGIN`;
+- CORS aceita somente as origens configuradas em `FRONTEND_URL`, `CLIENT_ORIGIN`, `APP_URL` e `ALLOWED_ORIGINS`;
 - o reset e o seed de desenvolvimento são bloqueados;
 - erros internos não são enviados ao navegador;
 - vendas pagas dependem de `PAYMENT_PROVIDER` configurado.
@@ -179,8 +287,12 @@ O tamanho é controlado por `MAX_UPLOAD_MB`. Para produção, configure um adapt
 | `npm run migrate`                                    | Aplica migrations pendentes                              |
 | `npm run create-admin -- --name="..." --email="..."` | Cria o primeiro administrador                            |
 | `npm run dev`                                        | Inicia frontend e backend                                |
+| `npm run dev:public`                                 | Inicia frontend, backend e um túnel ngrok para testes externos |
 | `npm run dev:backend`                                | Inicia somente a API                                     |
 | `npm run dev:frontend`                               | Inicia somente o React                                   |
+| `npm run dev:frontend:public`                        | Inicia o Vite em modo acessível por ngrok                |
+| `npm run ngrok`                                      | Abre um túnel público para o frontend/Vite               |
+| `npm run start:public`                               | Compila, inicia o backend e abre ngrok para a versão buildada |
 | `npm run seed:dev`                                   | Insere dados opcionais exclusivamente em desenvolvimento |
 | `npm run reset:dev`                                  | Remove o banco de desenvolvimento                        |
 | `npm run build`                                      | Compila o frontend                                       |

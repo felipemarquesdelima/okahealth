@@ -10,11 +10,35 @@ import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { db } from "./db.js";
 import "./migrate.js";
-import { auth, allow, JWT_SECRET } from "./auth.js";
+import { auth, allow, publicUser, requirePermission, JWT_SECRET } from "./auth.js";
 
 const app = express();
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uploadDir = config.uploadDir;
+const isNgrokOrigin = (origin) => {
+  try {
+    const host = new URL(origin).hostname;
+    return (
+      host.endsWith(".ngrok-free.app") ||
+      host.endsWith(".ngrok.app") ||
+      host.endsWith(".ngrok.io")
+    );
+  } catch {
+    return false;
+  }
+};
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin) return callback(null, true);
+    const normalized = origin.replace(/\/$/, "");
+    if (config.allowedOrigins.includes(normalized))
+      return callback(null, true);
+    if (!config.isProduction && isNgrokOrigin(normalized))
+      return callback(null, true);
+    return callback(null, false);
+  },
+  credentials: true,
+};
 fs.mkdirSync(uploadDir, { recursive: true });
 const upload = multer({
   dest: uploadDir,
@@ -36,17 +60,10 @@ const upload = multer({
     );
   },
 });
-app.use(cors({ origin: config.clientOrigin, credentials: true }));
+app.use(cors(corsOptions));
 app.use(express.json({ limit: "1mb" }));
 app.use("/uploads", express.static(uploadDir));
 
-const publicUser = (u) => ({
-  id: u.id,
-  name: u.name,
-  email: u.email,
-  role: u.role,
-  company_id: u.company_id,
-});
 const slugify = (value) =>
   String(value || "")
     .normalize("NFD")
@@ -55,6 +72,91 @@ const slugify = (value) =>
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+
+const roles = ["student", "instructor", "company", "admin"];
+const courseStatuses = ["draft", "pending", "approved", "published", "rejected", "inactive"];
+const trainingStatuses = ["scheduled", "live", "ended", "cancelled"];
+const lessonTypes = ["video", "text", "pdf", "live"];
+const practiceAreas = ["assistencia", "engenharia_clinica", "administrativo", "gestao", "outro"];
+
+const asInt = (value, fallback = 0) => {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.trunc(number) : fallback;
+};
+const asMoney = (value) => Math.max(0, Number(value) || 0);
+const asBool = (value, fallback = false) =>
+  value === undefined ? fallback : Boolean(value);
+const asPracticeArea = (value) =>
+  practiceAreas.includes(String(value || "")) ? String(value) : "outro";
+
+function validPermissions(values) {
+  if (!Array.isArray(values)) return [];
+  const allowedPermissions = new Set(
+    db.prepare("SELECT permission_key FROM permissions").all().map((row) => row.permission_key),
+  );
+  return [...new Set(values.map((value) => String(value)).filter((value) => allowedPermissions.has(value)))];
+}
+
+function saveUserPermissions(userId, permissions) {
+  const normalized = validPermissions(permissions);
+  const save = db.transaction(() => {
+    db.prepare("DELETE FROM user_permissions WHERE user_id=?").run(userId);
+    const insert = db.prepare(
+      "INSERT INTO user_permissions(user_id,permission_key) VALUES (?,?)",
+    );
+    for (const permission of normalized) insert.run(userId, permission);
+  });
+  save();
+  return normalized;
+}
+
+function getUserPermissions(userId) {
+  return db
+    .prepare("SELECT permission_key FROM user_permissions WHERE user_id=? ORDER BY permission_key")
+    .all(userId)
+    .map((row) => row.permission_key);
+}
+
+function ensureTrainingRoom(trainingId) {
+  const current = db
+    .prepare("SELECT * FROM training_rooms WHERE training_id=?")
+    .get(trainingId);
+  if (current) return current;
+  const code = `OKA-${trainingId}-${randomBytes(4).toString("hex").toUpperCase()}`;
+  const id = Number(
+    db
+      .prepare("INSERT INTO training_rooms(training_id,room_code) VALUES (?,?)")
+      .run(trainingId, code).lastInsertRowid,
+  );
+  return db.prepare("SELECT * FROM training_rooms WHERE id=?").get(id);
+}
+
+function ensureTrainingRooms() {
+  const trainings = db.prepare("SELECT id FROM live_trainings").all();
+  for (const training of trainings) ensureTrainingRoom(training.id);
+}
+
+function coursePublishProblems(courseId) {
+  const course = db
+    .prepare("SELECT * FROM courses WHERE id=? AND deleted_at IS NULL")
+    .get(courseId);
+  if (!course) return ["Curso não encontrado."];
+  const problems = [];
+  if (!course.title) problems.push("Título obrigatório.");
+  if (!course.category_id) problems.push("Categoria obrigatória.");
+  if (!course.duration) problems.push("Carga horária obrigatória.");
+  if (!course.instructor_id) problems.push("Instrutor obrigatório para publicar.");
+  const moduleCount = db
+    .prepare("SELECT COUNT(*) n FROM modules WHERE course_id=?")
+    .get(courseId).n;
+  const lessonCount = db
+    .prepare("SELECT COUNT(*) n FROM lessons l JOIN modules m ON m.id=l.module_id WHERE m.course_id=? AND l.active=1")
+    .get(courseId).n;
+  if (!moduleCount) problems.push("Cadastre pelo menos um módulo para publicar.");
+  if (!lessonCount) problems.push("Cadastre pelo menos uma aula para publicar.");
+  return problems;
+}
+
 app.get("/api/health", (_, res) => res.json({ status: "ok" }));
 app.post("/api/auth/login", (req, res) => {
   const user = db
@@ -89,12 +191,9 @@ app.post("/api/auth/register", (req, res) => {
         "INSERT INTO users(name,email,password,role) VALUES (?,?,?,'student')",
       )
       .run(name, email, bcrypt.hashSync(password, 12));
-    const user = {
-      id: Number(info.lastInsertRowid),
-      name,
-      email,
-      role: "student",
-    };
+    const user = publicUser(
+      db.prepare("SELECT * FROM users WHERE id=?").get(info.lastInsertRowid),
+    );
     res
       .status(201)
       .json({ token: jwt.sign(user, JWT_SECRET, { expiresIn: "12h" }), user });
@@ -912,54 +1011,124 @@ app.get("/api/live/:id/participants", auth, (req, res) =>
   ),
 );
 
-app.get("/api/admin/bootstrap", auth, allow("admin"), (req, res) =>
-  res.json({
-    categories: db
-      .prepare("SELECT * FROM course_categories WHERE active=1 ORDER BY name")
-      .all(),
-    instructors: db
+app.get(
+  "/api/admin/bootstrap",
+  auth,
+  requirePermission("admin.access"),
+  (req, res) => {
+    ensureTrainingRooms();
+
+    const permissions = db
+      .prepare("SELECT * FROM permissions ORDER BY area,label")
+      .all();
+    const rolePermissions = db
+      .prepare("SELECT role,permission_key FROM role_permissions ORDER BY role,permission_key")
+      .all();
+    const users = db
       .prepare(
-        "SELECT id,name,email FROM users WHERE role='instructor' AND active=1 ORDER BY name",
+        "SELECT u.id,u.name,u.email,u.role,u.phone,u.position,u.practice_area,u.company_id,u.active,u.created_at,c.name company FROM users u LEFT JOIN companies c ON c.id=u.company_id WHERE u.deleted_at IS NULL ORDER BY u.created_at DESC",
       )
-      .all(),
-    companies: db
-      .prepare(
-        "SELECT * FROM companies WHERE active=1 AND deleted_at IS NULL ORDER BY name",
-      )
-      .all(),
-    courses: db
-      .prepare(
-        "SELECT c.id,c.title,c.description,c.status,c.duration,c.price,c.audience,c.category_id,c.instructor_id,c.certificate_enabled,cc.name category,u.name instructor FROM courses c JOIN course_categories cc ON cc.id=c.category_id JOIN users u ON u.id=c.instructor_id WHERE c.deleted_at IS NULL ORDER BY c.created_at DESC",
-      )
-      .all(),
-    modules: db
-      .prepare(
-        "SELECT m.id,m.title,m.course_id,c.title course FROM modules m JOIN courses c ON c.id=m.course_id WHERE c.deleted_at IS NULL ORDER BY c.title,m.position",
-      )
-      .all(),
-    quizzes: db
-      .prepare(
-        "SELECT q.id,q.title,q.course_id,c.title course FROM quizzes q JOIN courses c ON c.id=q.course_id ORDER BY c.title",
-      )
-      .all(),
-    trainings: db
-      .prepare(
-        "SELECT l.id,l.title,l.starts_at,l.status,u.name instructor FROM live_trainings l JOIN users u ON u.id=l.instructor_id ORDER BY l.starts_at DESC",
-      )
-      .all(),
-    users: db
-      .prepare(
-        "SELECT id,name,email,role,active FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC",
-      )
-      .all(),
-    payments: db
-      .prepare(
-        "SELECT p.id,p.payment_status,p.amount,p.provider,p.created_at,u.name customer FROM payments p JOIN orders o ON o.id=p.order_id JOIN users u ON u.id=o.user_id ORDER BY p.created_at DESC LIMIT 50",
-      )
-      .all(),
-  }),
+      .all()
+      .map((user) => ({
+        ...user,
+        permissions: getUserPermissions(user.id),
+      }));
+
+    res.json({
+      permissions,
+      role_permissions: rolePermissions,
+      categories: db
+        .prepare("SELECT * FROM course_categories WHERE active=1 ORDER BY name")
+        .all(),
+      instructors: db
+        .prepare(
+          "SELECT id,name,email FROM users WHERE role='instructor' AND active=1 AND deleted_at IS NULL ORDER BY name",
+        )
+        .all(),
+      students: db
+        .prepare(
+          "SELECT id,name,email,company_id FROM users WHERE role='student' AND active=1 AND deleted_at IS NULL ORDER BY name",
+        )
+        .all(),
+      companies: db
+        .prepare(
+          "SELECT c.*,COUNT(cu.user_id) collaborators FROM companies c LEFT JOIN company_users cu ON cu.company_id=c.id WHERE c.deleted_at IS NULL GROUP BY c.id ORDER BY c.name",
+        )
+        .all(),
+      courses: db
+        .prepare(
+          "SELECT c.id,c.title,c.slug,c.description,c.status,c.duration,c.price,c.audience,c.practice_area,c.cover_image,c.category_id,c.instructor_id,c.certificate_enabled,c.passing_grade,c.attendance_minimum,c.active,c.created_at,cc.name category,u.name instructor,(SELECT COUNT(*) FROM modules m WHERE m.course_id=c.id) module_count,(SELECT COUNT(*) FROM lessons l JOIN modules m ON m.id=l.module_id WHERE m.course_id=c.id AND l.active=1) lesson_count,(SELECT COUNT(*) FROM enrollments e WHERE e.course_id=c.id) enrollment_count FROM courses c JOIN course_categories cc ON cc.id=c.category_id JOIN users u ON u.id=c.instructor_id WHERE c.deleted_at IS NULL ORDER BY c.created_at DESC",
+        )
+        .all(),
+      modules: db
+        .prepare(
+          "SELECT m.id,m.title,m.course_id,m.position,c.title course FROM modules m JOIN courses c ON c.id=m.course_id WHERE c.deleted_at IS NULL ORDER BY c.title,m.position",
+        )
+        .all(),
+      lessons: db
+        .prepare(
+          "SELECT l.*,m.course_id,m.title module,c.title course FROM lessons l JOIN modules m ON m.id=l.module_id JOIN courses c ON c.id=m.course_id WHERE c.deleted_at IS NULL ORDER BY c.title,m.position,l.position",
+        )
+        .all(),
+      materials: db
+        .prepare(
+          "SELECT ma.*,COALESCE(c.title,l.title) owner FROM materials ma LEFT JOIN courses c ON c.id=ma.course_id LEFT JOIN live_trainings l ON l.id=ma.live_training_id ORDER BY ma.created_at DESC",
+        )
+        .all(),
+      quizzes: db
+        .prepare(
+          "SELECT q.id,q.title,q.course_id,q.passing_grade,c.title course,(SELECT COUNT(*) FROM quiz_questions qq WHERE qq.quiz_id=q.id) question_count FROM quizzes q JOIN courses c ON c.id=q.course_id ORDER BY c.title",
+        )
+        .all(),
+      quiz_questions: db
+        .prepare(
+          "SELECT qq.id,qq.quiz_id,qq.question,qq.options,qq.correct,qq.position,q.course_id FROM quiz_questions qq JOIN quizzes q ON q.id=qq.quiz_id ORDER BY qq.position",
+        )
+        .all(),
+      trainings: db
+        .prepare(
+          "SELECT l.id,l.title,l.description,l.course_id,l.category_id,l.instructor_id,l.starts_at,l.ends_at,l.duration,l.capacity,l.attendance_minimum,l.status,l.audience,l.practice_area,l.provider,l.created_at,u.name instructor,cc.name category,c.title course,tr.room_code,tr.status room_status,(SELECT COUNT(*) FROM training_enrollments te WHERE te.training_id=l.id AND te.status='enrolled') enrollment_count,(SELECT COUNT(*) FROM live_attendance a WHERE a.training_id=l.id AND a.entered_at IS NOT NULL) attendance_count FROM live_trainings l JOIN users u ON u.id=l.instructor_id JOIN course_categories cc ON cc.id=l.category_id LEFT JOIN courses c ON c.id=l.course_id LEFT JOIN training_rooms tr ON tr.training_id=l.id ORDER BY l.starts_at DESC",
+        )
+        .all(),
+      training_enrollments: db
+        .prepare(
+          "SELECT te.*,u.name user,u.email,c.name company FROM training_enrollments te JOIN users u ON u.id=te.user_id LEFT JOIN companies c ON c.id=te.company_id ORDER BY te.created_at DESC",
+        )
+        .all(),
+      attendance: db
+        .prepare(
+          "SELECT a.*,u.name user,u.email,l.title training FROM live_attendance a JOIN users u ON u.id=a.user_id JOIN live_trainings l ON l.id=a.training_id ORDER BY a.entered_at DESC",
+        )
+        .all(),
+      certificates: db
+        .prepare(
+          "SELECT ce.*,u.name student,u.email,COALESCE(c.title,l.title) title,CASE WHEN ce.training_id IS NOT NULL THEN 'training' ELSE 'course' END source FROM certificates ce JOIN users u ON u.id=ce.user_id LEFT JOIN courses c ON c.id=ce.course_id LEFT JOIN live_trainings l ON l.id=ce.training_id ORDER BY ce.issued_at DESC",
+        )
+        .all(),
+      users,
+      payments: db
+        .prepare(
+          "SELECT p.id,p.payment_status,p.amount,p.provider,p.created_at,u.name customer FROM payments p JOIN orders o ON o.id=p.order_id JOIN users u ON u.id=o.user_id ORDER BY p.created_at DESC LIMIT 50",
+        )
+        .all(),
+      reports: {
+        active_users: db.prepare("SELECT COUNT(*) n FROM users WHERE active=1 AND deleted_at IS NULL").get().n,
+        published_courses: db.prepare("SELECT COUNT(*) n FROM courses WHERE status='published' AND active=1 AND deleted_at IS NULL").get().n,
+        scheduled_trainings: db.prepare("SELECT COUNT(*) n FROM live_trainings WHERE status IN ('scheduled','live')").get().n,
+        certificates: db.prepare("SELECT COUNT(*) n FROM certificates WHERE revoked_at IS NULL").get().n,
+        enrollments: db.prepare("SELECT COUNT(*) n FROM enrollments").get().n,
+        attendance_records: db.prepare("SELECT COUNT(*) n FROM live_attendance WHERE entered_at IS NOT NULL").get().n,
+      },
+      settings: {
+        payment_provider: config.paymentProvider || "",
+        storage_provider: config.storageProvider,
+        max_upload_mb: Math.round(config.maxUploadBytes / 1024 / 1024),
+        allowed_origins: config.allowedOrigins,
+      },
+    });
+  },
 );
-app.post("/api/admin/categories", auth, allow("admin"), (req, res) => {
+app.post("/api/admin/categories", auth, requirePermission("admin.categories"), (req, res) => {
   const name = String(req.body.name || "").trim(),
     slug = slugify(req.body.slug || name);
   if (name.length < 2 || !slug)
@@ -977,7 +1146,30 @@ app.post("/api/admin/categories", auth, allow("admin"), (req, res) => {
       .json({ message: "Categoria ou identificador já cadastrado." });
   }
 });
-app.post("/api/admin/companies", auth, allow("admin"), (req, res) => {
+
+app.patch("/api/admin/categories/:id", auth, requirePermission("admin.categories"), (req, res) => {
+  const name = String(req.body.name || "").trim();
+  const slug = slugify(req.body.slug || name);
+  const active = asBool(req.body.active, true) ? 1 : 0;
+  if (name.length < 2 || !slug)
+    return res.status(400).json({ message: "Informe uma categoria válida." });
+  try {
+    const result = db
+      .prepare(
+        "UPDATE course_categories SET name=?,slug=?,active=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+      )
+      .run(name, slug, active, req.params.id);
+    result.changes
+      ? res.json({ message: "Categoria atualizada." })
+      : res.status(404).json({ message: "Categoria não encontrada." });
+  } catch {
+    res
+      .status(409)
+      .json({ message: "Categoria ou identificador já cadastrado." });
+  }
+});
+
+app.post("/api/admin/companies", auth, requirePermission("companies.create"), (req, res) => {
   const name = String(req.body.name || "").trim(),
     cnpj = String(req.body.cnpj || "").trim() || null;
   if (name.length < 3)
@@ -995,7 +1187,30 @@ app.post("/api/admin/companies", auth, allow("admin"), (req, res) => {
     res.status(409).json({ message: "CNPJ já cadastrado." });
   }
 });
-app.post("/api/admin/users", auth, allow("admin"), (req, res) => {
+
+app.patch("/api/admin/companies/:id", auth, requirePermission("companies.edit"), (req, res) => {
+  const name = String(req.body.name || "").trim();
+  const cnpj = String(req.body.cnpj || "").trim() || null;
+  const active = asBool(req.body.active, true) ? 1 : 0;
+  if (name.length < 3)
+    return res
+      .status(400)
+      .json({ message: "Informe o nome da empresa ou hospital." });
+  try {
+    const result = db
+      .prepare(
+        "UPDATE companies SET name=?,cnpj=?,active=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND deleted_at IS NULL",
+      )
+      .run(name, cnpj, active, req.params.id);
+    result.changes
+      ? res.json({ message: "Empresa atualizada." })
+      : res.status(404).json({ message: "Empresa não encontrada." });
+  } catch {
+    res.status(409).json({ message: "CNPJ já cadastrado." });
+  }
+});
+
+app.post("/api/admin/users", auth, requirePermission("users.create"), (req, res) => {
   const name = String(req.body.name || "").trim(),
     email = String(req.body.email || "")
       .trim()
@@ -1031,7 +1246,95 @@ app.post("/api/admin/users", auth, allow("admin"), (req, res) => {
     res.status(409).json({ message: "E-mail já cadastrado." });
   }
 });
-app.post("/api/admin/courses", auth, allow("admin"), (req, res) => {
+
+app.patch("/api/admin/users/:id", auth, requirePermission("users.edit"), (req, res) => {
+  const user = db
+    .prepare("SELECT * FROM users WHERE id=? AND deleted_at IS NULL")
+    .get(req.params.id);
+  if (!user) return res.status(404).json({ message: "Usuário não encontrado." });
+
+  const role = roles.includes(String(req.body.role || ""))
+    ? String(req.body.role)
+    : user.role;
+  const companyId =
+    req.body.company_id === "" || req.body.company_id === null
+      ? null
+      : req.body.company_id === undefined
+        ? user.company_id
+        : Number(req.body.company_id);
+
+  try {
+    const updateUser = db.transaction(() => {
+      db.prepare(
+        "UPDATE users SET name=?,email=?,role=?,company_id=?,phone=?,position=?,practice_area=?,active=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+      ).run(
+        String(req.body.name || user.name).trim(),
+        String(req.body.email || user.email).trim().toLowerCase(),
+        role,
+        companyId,
+        String(req.body.phone ?? user.phone ?? "").trim() || null,
+        String(req.body.position ?? user.position ?? "").trim() || null,
+        asPracticeArea(req.body.practice_area ?? user.practice_area),
+        asBool(req.body.active, Boolean(user.active)) ? 1 : 0,
+        user.id,
+      );
+      db.prepare("DELETE FROM company_users WHERE user_id=?").run(user.id);
+      if (companyId) {
+        db.prepare(
+          "INSERT OR IGNORE INTO company_users(company_id,user_id) VALUES (?,?)",
+        ).run(companyId, user.id);
+      }
+      if (Array.isArray(req.body.permissions)) {
+        saveUserPermissions(user.id, req.body.permissions);
+      }
+      if (String(req.body.password || "").length >= 10) {
+        db.prepare(
+          "UPDATE users SET password=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+        ).run(bcrypt.hashSync(String(req.body.password), 12), user.id);
+      }
+    });
+    updateUser();
+    res.json({ message: "Usuário atualizado." });
+  } catch {
+    res.status(409).json({ message: "E-mail já cadastrado." });
+  }
+});
+
+app.patch(
+  "/api/admin/users/:id/status",
+  auth,
+  requirePermission("users.deactivate"),
+  (req, res) => {
+    const result = db
+      .prepare("UPDATE users SET active=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND deleted_at IS NULL")
+      .run(asBool(req.body.active, false) ? 1 : 0, req.params.id);
+    result.changes
+      ? res.json({ message: "Status do usuário atualizado." })
+      : res.status(404).json({ message: "Usuário não encontrado." });
+  },
+);
+
+app.post(
+  "/api/admin/users/:id/reset-password",
+  auth,
+  requirePermission("users.reset_password"),
+  (req, res) => {
+    const user = db
+      .prepare("SELECT id FROM users WHERE id=? AND deleted_at IS NULL")
+      .get(req.params.id);
+    if (!user) return res.status(404).json({ message: "Usuário não encontrado." });
+    const temporaryPassword = randomBytes(9).toString("base64url");
+    db.prepare(
+      "UPDATE users SET password=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+    ).run(bcrypt.hashSync(temporaryPassword, 12), user.id);
+    res.json({
+      message: "Senha temporária gerada. Envie por um canal seguro.",
+      temporary_password: temporaryPassword,
+    });
+  },
+);
+
+app.post("/api/admin/courses", auth, requirePermission("courses.create"), (req, res) => {
   const title = String(req.body.title || "").trim(),
     description = String(req.body.description || "").trim(),
     categoryId = Number(req.body.category_id),
@@ -1049,7 +1352,7 @@ app.post("/api/admin/courses", auth, allow("admin"), (req, res) => {
     const id = Number(
       db
         .prepare(
-          "INSERT INTO courses(title,slug,description,category_id,instructor_id,audience,duration,price,status,certificate_enabled) VALUES (?,?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO courses(title,slug,description,category_id,instructor_id,audience,practice_area,duration,price,status,certificate_enabled,cover_image,passing_grade,attendance_minimum) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .run(
           title,
@@ -1058,10 +1361,14 @@ app.post("/api/admin/courses", auth, allow("admin"), (req, res) => {
           categoryId,
           instructorId,
           String(req.body.audience || ""),
+          asPracticeArea(req.body.practice_area),
           Math.max(1, Number(req.body.duration) || 1),
           Math.max(0, Number(req.body.price) || 0),
           status,
           req.body.certificate_enabled === false ? 0 : 1,
+          String(req.body.cover_image || "").trim() || null,
+          Math.min(100, Math.max(0, asInt(req.body.passing_grade, 70))),
+          Math.min(100, Math.max(0, asInt(req.body.attendance_minimum, 0))),
         ).lastInsertRowid,
     );
     res.status(201).json({ id, message: "Curso criado." });
@@ -1072,7 +1379,7 @@ app.post("/api/admin/courses", auth, allow("admin"), (req, res) => {
     });
   }
 });
-app.patch("/api/admin/courses/:id", auth, allow("admin"), (req, res) => {
+app.patch("/api/admin/courses/:id", auth, requirePermission("courses.edit"), (req, res) => {
   const course = db
     .prepare("SELECT * FROM courses WHERE id=? AND deleted_at IS NULL")
     .get(req.params.id);
@@ -1096,9 +1403,19 @@ app.patch("/api/admin/courses/:id", auth, allow("admin"), (req, res) => {
     category_id: Number(req.body.category_id || course.category_id),
     instructor_id: Number(req.body.instructor_id || course.instructor_id),
     audience: req.body.audience ?? course.audience,
+    practice_area: asPracticeArea(req.body.practice_area ?? course.practice_area),
     duration: Math.max(1, Number(req.body.duration || course.duration)),
     price: Math.max(0, Number(req.body.price ?? course.price)),
     status: req.body.status || course.status,
+    cover_image: req.body.cover_image ?? course.cover_image,
+    passing_grade: Math.min(
+      100,
+      Math.max(0, asInt(req.body.passing_grade ?? course.passing_grade, 70)),
+    ),
+    attendance_minimum: Math.min(
+      100,
+      Math.max(0, asInt(req.body.attendance_minimum ?? course.attendance_minimum, 0)),
+    ),
     certificate_enabled:
       req.body.certificate_enabled === undefined
         ? course.certificate_enabled
@@ -1106,23 +1423,32 @@ app.patch("/api/admin/courses/:id", auth, allow("admin"), (req, res) => {
           ? 1
           : 0,
   };
+  if (fields.status === "published") {
+    const problems = coursePublishProblems(course.id);
+    if (problems.length)
+      return res.status(400).json({ message: problems.join(" ") });
+  }
   db.prepare(
-    "UPDATE courses SET title=?,description=?,category_id=?,instructor_id=?,audience=?,duration=?,price=?,status=?,certificate_enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+    "UPDATE courses SET title=?,description=?,category_id=?,instructor_id=?,audience=?,practice_area=?,duration=?,price=?,status=?,certificate_enabled=?,cover_image=?,passing_grade=?,attendance_minimum=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
   ).run(
     fields.title,
     fields.description,
     fields.category_id,
     fields.instructor_id,
     fields.audience,
+    fields.practice_area,
     fields.duration,
     fields.price,
     fields.status,
     fields.certificate_enabled,
+    fields.cover_image,
+    fields.passing_grade,
+    fields.attendance_minimum,
     course.id,
   );
   res.json({ message: "Curso atualizado." });
 });
-app.delete("/api/admin/courses/:id", auth, allow("admin"), (req, res) => {
+app.delete("/api/admin/courses/:id", auth, requirePermission("courses.deactivate"), (req, res) => {
   const result = db
     .prepare(
       "UPDATE courses SET active=0,status='inactive',deleted_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND deleted_at IS NULL",
@@ -1135,7 +1461,7 @@ app.delete("/api/admin/courses/:id", auth, allow("admin"), (req, res) => {
 app.post(
   "/api/admin/courses/:id/modules",
   auth,
-  allow("admin", "instructor"),
+  requirePermission("courses.manage_modules"),
   (req, res) => {
     const title = String(req.body.title || "").trim();
     if (title.length < 2)
@@ -1167,7 +1493,7 @@ app.post(
 app.post(
   "/api/admin/modules/:id/lessons",
   auth,
-  allow("admin", "instructor"),
+  requirePermission("courses.manage_lessons"),
   (req, res) => {
     const title = String(req.body.title || "").trim();
     if (title.length < 2)
@@ -1194,7 +1520,7 @@ app.post(
     const id = Number(
       db
         .prepare(
-          "INSERT INTO lessons(module_id,title,duration,video_url,position) VALUES (?,?,?,?,?)",
+          "INSERT INTO lessons(module_id,title,duration,video_url,position,lesson_type,content,required) VALUES (?,?,?,?,?,?,?,?)",
         )
         .run(
           req.params.id,
@@ -1202,15 +1528,65 @@ app.post(
           Math.max(1, Number(req.body.duration) || 15),
           String(req.body.video_url || "") || null,
           position,
+          lessonTypes.includes(req.body.lesson_type) ? req.body.lesson_type : "video",
+          String(req.body.content || ""),
+          req.body.required === false ? 0 : 1,
         ).lastInsertRowid,
     );
     res.status(201).json({ id, message: "Aula criada." });
   },
 );
+
+app.patch(
+  "/api/admin/modules/:id",
+  auth,
+  requirePermission("courses.manage_modules"),
+  (req, res) => {
+    const title = String(req.body.title || "").trim();
+    if (title.length < 2)
+      return res.status(400).json({ message: "Informe o título do módulo." });
+    const result = db
+      .prepare(
+        "UPDATE modules SET title=?,position=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+      )
+      .run(title, Math.max(0, asInt(req.body.position, 0)), req.params.id);
+    result.changes
+      ? res.json({ message: "Módulo atualizado." })
+      : res.status(404).json({ message: "Módulo não encontrado." });
+  },
+);
+
+app.patch(
+  "/api/admin/lessons/:id",
+  auth,
+  requirePermission("courses.manage_lessons"),
+  (req, res) => {
+    const lesson = db.prepare("SELECT * FROM lessons WHERE id=?").get(req.params.id);
+    if (!lesson) return res.status(404).json({ message: "Aula não encontrada." });
+    const title = String(req.body.title ?? lesson.title).trim();
+    if (title.length < 2)
+      return res.status(400).json({ message: "Informe o título da aula." });
+    db.prepare(
+      "UPDATE lessons SET title=?,duration=?,video_url=?,lesson_type=?,content=?,required=?,position=?,active=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+    ).run(
+      title,
+      Math.max(1, asInt(req.body.duration ?? lesson.duration, lesson.duration)),
+      String(req.body.video_url ?? lesson.video_url ?? "").trim() || null,
+      lessonTypes.includes(req.body.lesson_type) ? req.body.lesson_type : lesson.lesson_type,
+      String(req.body.content ?? lesson.content ?? ""),
+      asBool(req.body.required, Boolean(lesson.required)) ? 1 : 0,
+      Math.max(0, asInt(req.body.position ?? lesson.position, lesson.position)),
+      asBool(req.body.active, Boolean(lesson.active)) ? 1 : 0,
+      lesson.id,
+    );
+    res.json({ message: "Aula atualizada." });
+  },
+);
+
 app.post(
   "/api/admin/materials",
   auth,
-  allow("admin", "instructor"),
+  requirePermission("courses.manage_materials"),
   (req, res) => {
     const title = String(req.body.title || "").trim(),
       fileUrl = String(req.body.file_url || "").trim();
@@ -1238,7 +1614,7 @@ app.post(
 app.post(
   "/api/admin/courses/:id/quiz",
   auth,
-  allow("admin", "instructor"),
+  requirePermission("courses.manage_assessments"),
   (req, res) => {
     const title = String(req.body.title || "Avaliação final").trim(),
       passing = Math.min(
@@ -1262,7 +1638,7 @@ app.post(
 app.post(
   "/api/admin/quizzes/:id/questions",
   auth,
-  allow("admin", "instructor"),
+  requirePermission("courses.manage_assessments"),
   (req, res) => {
     const question = String(req.body.question || "").trim(),
       options = Array.isArray(req.body.options)
@@ -1300,7 +1676,7 @@ app.post(
     res.status(201).json({ id, message: "Questão adicionada." });
   },
 );
-app.post("/api/admin/trainings", auth, allow("admin"), (req, res) => {
+app.post("/api/admin/trainings", auth, requirePermission("trainings.create"), (req, res) => {
   const title = String(req.body.title || "").trim(),
     startsAt = String(req.body.starts_at || "");
   if (
@@ -1315,26 +1691,183 @@ app.post("/api/admin/trainings", auth, allow("admin"), (req, res) => {
   const id = Number(
     db
       .prepare(
-        "INSERT INTO live_trainings(title,description,instructor_id,category_id,starts_at,duration,status,audience,provider) VALUES (?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO live_trainings(title,description,course_id,instructor_id,category_id,starts_at,ends_at,duration,capacity,attendance_minimum,status,audience,practice_area,provider) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         title,
         String(req.body.description || ""),
+        req.body.course_id ? Number(req.body.course_id) : null,
         req.body.instructor_id,
         req.body.category_id,
         startsAt,
+        String(req.body.ends_at || "") || null,
         Math.max(15, Number(req.body.duration) || 60),
-        req.body.status || "scheduled",
+        req.body.capacity ? Math.max(1, asInt(req.body.capacity, 1)) : null,
+        Math.min(100, Math.max(1, asInt(req.body.attendance_minimum, 75))),
+        trainingStatuses.includes(req.body.status) ? req.body.status : "scheduled",
         String(req.body.audience || ""),
+        asPracticeArea(req.body.practice_area),
         req.body.provider || null,
       ).lastInsertRowid,
   );
+  ensureTrainingRoom(id);
   res.status(201).json({ id, message: "Treinamento criado." });
 });
+
+app.patch(
+  "/api/admin/trainings/:id",
+  auth,
+  requirePermission("trainings.edit"),
+  (req, res) => {
+    const training = db
+      .prepare("SELECT * FROM live_trainings WHERE id=?")
+      .get(req.params.id);
+    if (!training)
+      return res.status(404).json({ message: "Treinamento não encontrado." });
+    const title = String(req.body.title ?? training.title).trim();
+    const startsAt = String(req.body.starts_at ?? training.starts_at);
+    if (title.length < 3 || !startsAt || !(req.body.instructor_id ?? training.instructor_id))
+      return res
+        .status(400)
+        .json({ message: "Informe título, data, horário e instrutor." });
+    db.prepare(
+      "UPDATE live_trainings SET title=?,description=?,course_id=?,instructor_id=?,category_id=?,starts_at=?,ends_at=?,duration=?,capacity=?,attendance_minimum=?,audience=?,practice_area=?,provider=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+    ).run(
+      title,
+      String(req.body.description ?? training.description ?? ""),
+      req.body.course_id === "" ? null : Number(req.body.course_id ?? training.course_id) || null,
+      Number(req.body.instructor_id ?? training.instructor_id),
+      Number(req.body.category_id ?? training.category_id),
+      startsAt,
+      String(req.body.ends_at ?? training.ends_at ?? "") || null,
+      Math.max(15, asInt(req.body.duration ?? training.duration, training.duration)),
+      req.body.capacity === "" ? null : Number(req.body.capacity ?? training.capacity) || null,
+      Math.min(100, Math.max(1, asInt(req.body.attendance_minimum ?? training.attendance_minimum, 75))),
+      String(req.body.audience ?? training.audience ?? ""),
+      asPracticeArea(req.body.practice_area ?? training.practice_area),
+      String(req.body.provider ?? training.provider ?? "") || null,
+      training.id,
+    );
+    ensureTrainingRoom(training.id);
+    res.json({ message: "Treinamento atualizado." });
+  },
+);
+
+app.patch(
+  "/api/admin/trainings/:id/status",
+  auth,
+  requirePermission("trainings.start", "trainings.end", "trainings.cancel"),
+  (req, res) => {
+    const status = String(req.body.status || "");
+    if (!trainingStatuses.includes(status))
+      return res.status(400).json({ message: "Status inválido." });
+    const training = db
+      .prepare("SELECT * FROM live_trainings WHERE id=?")
+      .get(req.params.id);
+    if (!training)
+      return res.status(404).json({ message: "Treinamento não encontrado." });
+    if (status === "live" && !req.user.permissions.includes("trainings.start"))
+      return res.status(403).json({ message: "Você não pode iniciar treinamento." });
+    if (status === "ended" && !req.user.permissions.includes("trainings.end"))
+      return res.status(403).json({ message: "Você não pode encerrar treinamento." });
+    if (status === "cancelled" && !req.user.permissions.includes("trainings.cancel"))
+      return res.status(403).json({ message: "Você não pode cancelar treinamento." });
+    const room = ensureTrainingRoom(training.id);
+    const roomStatus =
+      status === "live" ? "live" : status === "ended" ? "ended" : status === "cancelled" ? "cancelled" : "waiting";
+    db.prepare(
+      "UPDATE live_trainings SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+    ).run(status, training.id);
+    db.prepare(
+      "UPDATE training_rooms SET status=?,started_at=CASE WHEN ?='live' AND started_at IS NULL THEN CURRENT_TIMESTAMP ELSE started_at END,ended_at=CASE WHEN ? IN ('ended','cancelled') THEN CURRENT_TIMESTAMP ELSE ended_at END WHERE id=?",
+    ).run(roomStatus, roomStatus, roomStatus, room.id);
+    res.json({ message: "Status do treinamento atualizado." });
+  },
+);
+
+app.post(
+  "/api/admin/trainings/:id/enrollments",
+  auth,
+  requirePermission("trainings.manage_enrollments"),
+  (req, res) => {
+    const training = db
+      .prepare("SELECT id,capacity FROM live_trainings WHERE id=?")
+      .get(req.params.id);
+    const user = db
+      .prepare("SELECT id,company_id FROM users WHERE id=? AND active=1 AND deleted_at IS NULL")
+      .get(req.body.user_id);
+    if (!training || !user)
+      return res.status(404).json({ message: "Treinamento ou usuário não encontrado." });
+    if (training.capacity) {
+      const enrolled = db
+        .prepare("SELECT COUNT(*) n FROM training_enrollments WHERE training_id=? AND status='enrolled'")
+        .get(training.id).n;
+      if (enrolled >= training.capacity)
+        return res.status(409).json({ message: "Limite de participantes atingido." });
+    }
+    db.prepare(
+      "INSERT INTO training_enrollments(training_id,user_id,company_id,source,status) VALUES (?,?,?,'admin','enrolled') ON CONFLICT(training_id,user_id) DO UPDATE SET status='enrolled',updated_at=CURRENT_TIMESTAMP",
+    ).run(training.id, user.id, user.company_id || null);
+    res.status(201).json({ message: "Inscrição adicionada." });
+  },
+);
+
+app.delete(
+  "/api/admin/trainings/:trainingId/enrollments/:userId",
+  auth,
+  requirePermission("trainings.manage_enrollments"),
+  (req, res) => {
+    const result = db
+      .prepare(
+        "UPDATE training_enrollments SET status='removed',updated_at=CURRENT_TIMESTAMP WHERE training_id=? AND user_id=?",
+      )
+      .run(req.params.trainingId, req.params.userId);
+    result.changes
+      ? res.json({ message: "Inscrição removida." })
+      : res.status(404).json({ message: "Inscrição não encontrada." });
+  },
+);
+
+app.patch(
+  "/api/admin/courses/:id/publication",
+  auth,
+  requirePermission("courses.publish"),
+  (req, res) => {
+    const status = String(req.body.status || "");
+    if (!courseStatuses.includes(status))
+      return res.status(400).json({ message: "Status inválido." });
+    if (status === "published") {
+      const problems = coursePublishProblems(req.params.id);
+      if (problems.length)
+        return res.status(400).json({ message: problems.join(" ") });
+    }
+    const result = db
+      .prepare("UPDATE courses SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+      .run(status, req.params.id);
+    result.changes
+      ? res.json({ message: "Publicação atualizada." })
+      : res.status(404).json({ message: "Curso não encontrado." });
+  },
+);
+
+app.patch(
+  "/api/admin/certificates/:id/cancel",
+  auth,
+  requirePermission("certificates.cancel"),
+  (req, res) => {
+    const result = db
+      .prepare("UPDATE certificates SET revoked_at=CURRENT_TIMESTAMP WHERE id=? AND revoked_at IS NULL")
+      .run(req.params.id);
+    result.changes
+      ? res.json({ message: "Certificado cancelado." })
+      : res.status(404).json({ message: "Certificado não encontrado ou já cancelado." });
+  },
+);
+
 app.post(
   "/api/uploads",
   auth,
-  allow("instructor", "admin"),
+  requirePermission("courses.manage_materials", "trainings.edit"),
   upload.single("file"),
   (req, res) => {
     if (!req.file)
@@ -1349,14 +1882,14 @@ app.post(
     });
   },
 );
-app.get("/api/admin/users", auth, allow("admin"), (_, res) =>
+app.get("/api/admin/users", auth, requirePermission("users.view"), (_, res) =>
   res.json(
     db
       .prepare("SELECT id,name,email,role,created_at FROM users ORDER BY id")
       .all(),
   ),
 );
-app.patch("/api/admin/courses/:id/status", auth, allow("admin"), (req, res) => {
+app.patch("/api/admin/courses/:id/status-legacy", auth, requirePermission("courses.publish"), (req, res) => {
   if (
     ![
       "draft",
