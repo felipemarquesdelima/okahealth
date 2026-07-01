@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Award,
   Ban,
@@ -12,16 +13,13 @@ import {
   FileText,
   KeyRound,
   Layers3,
-  LayoutDashboard,
   Pencil,
   Play,
   Plus,
   RotateCcw,
   Save,
-  Settings,
   ShieldCheck,
   Square,
-  SquarePen,
   Trash2,
   Upload,
   UserPlus,
@@ -111,8 +109,8 @@ const emptyUser = {
 
 export function AdminManage() {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [data, setData] = useState(null);
-  const [section, setSection] = useState("dashboard");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -136,7 +134,6 @@ export function AdminManage() {
     category: { name: "", slug: "", active: true },
     company: { name: "", cnpj: "", active: true },
   });
-
   const load = () =>
     api("/admin/bootstrap")
       .then(setData)
@@ -149,6 +146,31 @@ export function AdminManage() {
   const permissionSet = new Set(user?.permissions || []);
   const can = (permission) =>
     permissionSet.size ? permissionSet.has(permission) : user?.role === "admin";
+  const sectionPermissions = {
+    dashboard: "admin.access",
+    courses: "courses.view",
+    trainings: "trainings.view",
+    users: "users.view",
+    permissions: "admin.permissions",
+    categories: "admin.categories",
+    companies: "companies.view",
+    certificates: "certificates.view",
+    reports: "reports.view",
+    settings: "admin.settings",
+  };
+  const requestedSection = searchParams.get("secao") || "dashboard";
+  const section =
+    sectionPermissions[requestedSection] &&
+    (requestedSection === "dashboard" || can(sectionPermissions[requestedSection]))
+      ? requestedSection
+      : "dashboard";
+  const setSection = (nextSection) => {
+    if (nextSection === "dashboard") {
+      setSearchParams({});
+      return;
+    }
+    setSearchParams({ secao: nextSection });
+  };
 
   const roleDefaults = useMemo(() => {
     const map = {};
@@ -578,19 +600,6 @@ export function AdminManage() {
       </AppShell>
     );
 
-  const navigation = [
-    ["dashboard", "Dashboard", LayoutDashboard, "admin.access"],
-    ["courses", "Cursos", BookOpen, "courses.view"],
-    ["trainings", "Treinamentos", CalendarDays, "trainings.view"],
-    ["users", "Usuários", Users, "users.view"],
-    ["permissions", "Permissões", KeyRound, "admin.permissions"],
-    ["categories", "Categorias", SquarePen, "admin.categories"],
-    ["companies", "Empresas/Hospitais", Building2, "companies.view"],
-    ["certificates", "Certificados", Award, "certificates.view"],
-    ["reports", "Relatórios", BarChart3, "reports.view"],
-    ["settings", "Configurações", Settings, "admin.settings"],
-  ].filter((item) => can(item[3]) || item[0] === "dashboard");
-
   return (
     <AppShell>
       <div className="app-page admin-console">
@@ -599,19 +608,6 @@ export function AdminManage() {
         </PageHead>
 
         <div className="admin-layout">
-          <aside className="admin-nav">
-            {navigation.map(([id, label, Icon]) => (
-              <button
-                key={id}
-                className={section === id ? "active" : ""}
-                onClick={() => setSection(id)}
-              >
-                <Icon />
-                <span>{label}</span>
-              </button>
-            ))}
-          </aside>
-
           <main className="admin-panel">
             {error && <div className="alert error">{error}</div>}
 

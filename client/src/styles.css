@@ -2507,6 +2507,83 @@ footer div:nth-child(2) {
   }
 }
 
+.side-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.side-group-trigger {
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #bcd0d8;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.side-group-trigger svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+.side-group-trigger span {
+  min-width: 0;
+  flex: 1;
+}
+
+.side-group-trigger.active {
+  background: rgba(58, 191, 188, 0.16);
+  color: #75ded8;
+}
+
+.side-group-chevron {
+  margin-left: auto;
+  transition: transform 0.18s ease;
+}
+
+.side-group.open .side-group-chevron {
+  transform: rotate(180deg);
+}
+
+.side-subnav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 0 2px 22px;
+  padding-left: 12px;
+  border-left: 1px solid rgba(188, 208, 216, 0.18);
+}
+
+.side nav .side-subnav a {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 7px;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #a9c0c9;
+}
+
+.side nav .side-subnav a svg {
+  width: 15px;
+  height: 15px;
+  opacity: 0.82;
+}
+
+.side nav .side-subnav a.active {
+  background: rgba(117, 222, 216, 0.14);
+  color: #8be7e2;
+}
+
 /* professional management and empty states */
 .grid-empty {
   grid-column: 1/-1;
@@ -5300,9 +5377,9 @@ textarea:focus-visible {
     linear-gradient(
       90deg,
       rgba(248, 252, 253, 0.99) 0%,
-      rgba(248, 252, 253, 0.96) 40%,
-      rgba(248, 252, 253, 0.72) 64%,
-      rgba(248, 252, 253, 0.16) 100%
+      rgba(248, 252, 253, 0.95) 36%,
+      rgba(248, 252, 253, 0.66) 58%,
+      rgba(248, 252, 253, 0.12) 100%
     ),
     image-set(
       url("/assets/okamed-academy-hero.webp") type("image/webp"),
@@ -5310,8 +5387,12 @@ textarea:focus-visible {
     ) center right / cover no-repeat;
 }
 
+.hero .container {
+  width: min(1480px, calc(100% - 56px));
+}
+
 .hero-grid {
-  max-width: 770px;
+  max-width: 690px;
 }
 
 .hero-label,
@@ -6135,13 +6216,17 @@ textarea:focus-visible {
       linear-gradient(
         90deg,
         rgba(248, 252, 253, 0.99) 0%,
-        rgba(248, 252, 253, 0.94) 62%,
+        rgba(248, 252, 253, 0.94) 58%,
         rgba(248, 252, 253, 0.68) 100%
       ),
       image-set(
         url("/assets/okamed-academy-hero.webp") type("image/webp"),
         url("/assets/okamed-academy-hero.png") type("image/png")
       ) center right / cover no-repeat;
+  }
+
+  .hero .container {
+    width: min(100% - 36px, 1240px);
   }
 
   .hero h1 {
@@ -6202,6 +6287,10 @@ textarea:focus-visible {
         url("/assets/okamed-academy-hero.webp") type("image/webp"),
         url("/assets/okamed-academy-hero.png") type("image/png")
       ) 62% center / cover no-repeat;
+  }
+
+  .hero .container {
+    width: min(100% - 28px, 1240px);
   }
 
   .hero h1 {
@@ -6342,4 +6431,52 @@ textarea:focus-visible {
     right: 16px;
     bottom: 16px;
   }
+}
+
+.admin-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.side {
+  height: 100vh;
+  max-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.side-top,
+.user-card,
+.logout {
+  flex-shrink: 0;
+}
+
+.side nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(117, 222, 216, 0.48) transparent;
+}
+
+.side nav::-webkit-scrollbar {
+  width: 6px;
+}
+
+.side nav::-webkit-scrollbar-thumb {
+  background: rgba(117, 222, 216, 0.42);
+  border-radius: 999px;
+}
+
+.side nav::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.logout {
+  margin-top: 14px;
+  width: 100%;
+  justify-content: flex-start;
 }

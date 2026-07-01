@@ -1,17 +1,21 @@
-import { Link, NavLink, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
 import {
+  Award,
+  BarChart3,
   BookOpen,
   Building2,
   CalendarDays,
-  Award,
   CheckCircle2,
+  ChevronDown,
   Clock3,
   LayoutDashboard,
   LogOut,
   Menu,
+  KeyRound,
   Radio,
   ShieldCheck,
+  SquarePen,
   Stethoscope,
   UserRound,
   Users,
@@ -100,15 +104,60 @@ const hasPermission = (user, permission) =>
   user?.permissions?.length
     ? user.permissions.includes(permission)
     : user?.role === "admin";
+
+const managementNavigation = [
+  ["dashboard", "Dashboard", LayoutDashboard, "admin.access"],
+  ["courses", "Cursos", BookOpen, "courses.view"],
+  ["trainings", "Treinamentos", CalendarDays, "trainings.view"],
+  ["users", "Usuários", Users, "users.view"],
+  ["permissions", "Permissões", KeyRound, "admin.permissions"],
+  ["categories", "Categorias", SquarePen, "admin.categories"],
+  ["companies", "Empresas/Hospitais", Building2, "companies.view"],
+  ["certificates", "Certificados", Award, "certificates.view"],
+  ["reports", "Relatórios", BarChart3, "reports.view"],
+  ["settings", "Configurações", Settings, "admin.settings"],
+];
+
+const managementPath = (section) =>
+  section === "dashboard" ? "/gestao" : `/gestao?secao=${section}`;
+
 export function AppShell({ children }) {
   const { user, logout } = useAuth();
   const nav = useNavigate();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
+  const isManagementRoute = location.pathname === "/gestao";
+  const requestedManagementSection =
+    new URLSearchParams(location.search).get("secao") || "dashboard";
+  const [managementOpen, setManagementOpen] = useState(isManagementRoute);
   const close = () => setOpen(false);
+  const visibleManagementNavigation = managementNavigation.filter(
+    ([id, , , permission]) => id === "dashboard" || hasPermission(user, permission),
+  );
+  const currentManagementSection = visibleManagementNavigation.some(
+    ([id]) => id === requestedManagementSection,
+  )
+    ? requestedManagementSection
+    : "dashboard";
+
+  useEffect(() => {
+    if (isManagementRoute) setManagementOpen(true);
+  }, [isManagementRoute]);
+
   function signOut() {
     logout();
     nav("/login");
   }
+
+  function toggleManagement() {
+    if (!isManagementRoute) {
+      setManagementOpen(true);
+      nav("/gestao");
+      return;
+    }
+    setManagementOpen((value) => !value);
+  }
+
   return (
     <div className="app-shell">
       <button
@@ -130,54 +179,75 @@ export function AppShell({ children }) {
             <span>{roleNames[user?.role]}</span>
           </div>
         </div>
-        <nav onClick={close}>
-          <NavLink to="/painel">
+        <nav>
+          <NavLink to="/painel" onClick={close}>
             <LayoutDashboard />
             Visão geral
           </NavLink>
           {user?.role === "student" && (
             <>
-              <NavLink to="/meus-cursos">
+              <NavLink to="/meus-cursos" onClick={close}>
                 <BookOpen />
                 Meus cursos
               </NavLink>
-              <NavLink to="/certificados">
+              <NavLink to="/certificados" onClick={close}>
                 <GraduationCap />
                 Certificados
               </NavLink>
             </>
           )}
-          <NavLink to="/cursos">
+          <NavLink to="/cursos" onClick={close}>
             <BookOpen />
             Catálogo
           </NavLink>
-          <NavLink to="/ao-vivo">
+          <NavLink to="/ao-vivo" onClick={close}>
             <CalendarDays />
             Treinamentos ao vivo
           </NavLink>
           {(user?.role !== "student" || hasPermission(user, "reports.view")) && (
-            <NavLink to="/relatorios">
+            <NavLink to="/relatorios" onClick={close}>
               <FileBarChart />
               Relatórios
             </NavLink>
           )}
           {user?.role === "company" && (
-            <NavLink to="/equipe">
+            <NavLink to="/equipe" onClick={close}>
               <Users />
               Colaboradores
             </NavLink>
           )}
           {hasPermission(user, "admin.access") && (
-            <>
-              <NavLink to="/gestao">
+            <div className={`side-group ${managementOpen ? "open" : ""}`}>
+              <button
+                type="button"
+                className={`side-group-trigger ${isManagementRoute ? "active" : ""}`}
+                onClick={toggleManagement}
+                aria-expanded={managementOpen}
+              >
                 <Settings />
-                Gestão da plataforma
-              </NavLink>
-              <NavLink to="/usuarios">
-                <Users />
-                Usuários
-              </NavLink>
-            </>
+                <span>Gestão da plataforma</span>
+                <ChevronDown className="side-group-chevron" />
+              </button>
+              {managementOpen && (
+                <div className="side-subnav">
+                  {visibleManagementNavigation.map(([id, label, Icon]) => (
+                    <Link
+                      key={id}
+                      to={managementPath(id)}
+                      onClick={close}
+                      className={
+                        isManagementRoute && currentManagementSection === id
+                          ? "active"
+                          : ""
+                      }
+                    >
+                      <Icon />
+                      <span>{label}</span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </nav>
         <button className="logout" onClick={signOut}>
